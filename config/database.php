@@ -124,6 +124,20 @@ function initDatabase(PDO $pdo): void {
         // Backfill data lama: pesanan selesai sebelum kolom ini ada.
         $pdo->exec("UPDATE orders SET completed_at = updated_at
                     WHERE status = 'selesai' AND completed_at IS NULL");
+        // Kolom pembatalan: alasan + siapa yang membatalkan + waktu batal.
+        // Dipakai fitur "Batalkan pesanan + alasan" (admin & customer).
+        if (!in_array('cancel_reason', $colNames)) {
+            $pdo->exec("ALTER TABLE orders ADD COLUMN cancel_reason TEXT NOT NULL DEFAULT ''");
+        }
+        if (!in_array('cancelled_by', $colNames)) {
+            $pdo->exec("ALTER TABLE orders ADD COLUMN cancelled_by TEXT NOT NULL DEFAULT ''");
+        }
+        if (!in_array('cancelled_at', $colNames)) {
+            $pdo->exec("ALTER TABLE orders ADD COLUMN cancelled_at DATETIME");
+        }
+        // Backfill: pesanan dibatalkan lama ikut terisi completed_at agar masuk rekap.
+        $pdo->exec("UPDATE orders SET completed_at = COALESCE(completed_at, updated_at)
+                    WHERE status = 'dibatalkan' AND completed_at IS NULL");
     } catch (Exception $e) {}
 
     // 4b. Master Beans (Pilihan Biji Kopi) + relasi per-menu
@@ -195,9 +209,30 @@ function initDatabase(PDO $pdo): void {
             status TEXT NOT NULL DEFAULT 'diterima',
             total_price INTEGER NOT NULL DEFAULT 0,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            cancel_reason TEXT NOT NULL DEFAULT '',
+            cancelled_by TEXT NOT NULL DEFAULT '',
+            cancelled_at DATETIME
         );
     ");
+
+    // 3b. Pastikan kolom pembatalan ada untuk DB lama yang dibuat sebelum fitur batal.
+    // (Blok migrasi di atas berjalan SEBELUM tabel orders dibuat, sehingga untuk
+    // database fresh perlu dipastikan lagi di sini.)
+    try {
+        $orderCols = array_column($pdo->query("PRAGMA table_info(orders)")->fetchAll(), 'name');
+        if (!in_array('cancel_reason', $orderCols)) {
+            $pdo->exec("ALTER TABLE orders ADD COLUMN cancel_reason TEXT NOT NULL DEFAULT ''");
+        }
+        if (!in_array('cancelled_by', $orderCols)) {
+            $pdo->exec("ALTER TABLE orders ADD COLUMN cancelled_by TEXT NOT NULL DEFAULT ''");
+        }
+        if (!in_array('cancelled_at', $orderCols)) {
+            $pdo->exec("ALTER TABLE orders ADD COLUMN cancelled_at DATETIME");
+        }
+        $pdo->exec("UPDATE orders SET completed_at = COALESCE(completed_at, updated_at)
+                    WHERE status = 'dibatalkan' AND completed_at IS NULL");
+    } catch (Exception $e) {}
 
     // 4. Order Items
     $pdo->exec("

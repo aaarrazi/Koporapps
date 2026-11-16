@@ -158,20 +158,37 @@ try {
         }
 
         // 3. Riwayat pesanan selesai / dibatalkan (dengan filter tanggal & pencarian)
+        // Mendukung: ?month=YYYY-MM (rekap per bulan), ?export=excel (unduh .xls)
         if ($view === 'history') {
             requireAdminApi();
             $from   = trim($_GET['from'] ?? '');
             $to     = trim($_GET['to'] ?? '');
+            $month  = trim($_GET['month'] ?? '');
             $q      = trim($_GET['q'] ?? '');
             $status = trim($_GET['status'] ?? 'selesai');
+            $export = trim($_GET['export'] ?? '');
             $limit  = min(500, max(1, (int)($_GET['limit'] ?? 200)));
+            // Rekap per bulan: month=YYYY-MM menimpa from/to menjadi sebulan penuh.
+            $monthLabel = '';
+            if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month)) {
+                [$y, $m] = array_map('intval', explode('-', $month));
+                $lastDay = (int)date('t', mktime(0, 0, 0, $m, 1, $y));
+                $from = sprintf('%04d-%02d-01', $y, $m);
+                $to   = sprintf('%04d-%02d-%02d', $y, $m, $lastDay);
+                $monthLabel = date('F Y', mktime(0, 0, 0, $m, 1, $y));
+            }
 
             $where  = [];
             $params = [];
 
             if ($status !== '' && $status !== 'all') {
-                $where[]  = "o.status = ?";
-                $params[] = $status;
+                // Status "aktif" = antrean berjalan (bukan riwayat akhir).
+                if ($status === 'aktif') {
+                    $where[] = "o.status IN ('menunggu','diterima','diproses','diantar')";
+                } else {
+                    $where[]  = "o.status = ?";
+                    $params[] = $status;
+                }
             }
             if ($from !== '') {
                 [$start] = koporLocalDayUtcRange($from);
@@ -184,10 +201,10 @@ try {
                 $params[] = $end;
             }
             if ($q !== '') {
-                $where[] = "(o.order_code LIKE ? OR o.customer_name LIKE ? OR o.room LIKE ? OR o.table_no LIKE ?
+                $where[] = "(o.order_code LIKE ? OR o.customer_name LIKE ? OR o.room LIKE ? OR o.table_no LIKE ? OR o.cancel_reason LIKE ?
                              OR EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id AND oi.product_name LIKE ?))";
                 $like = '%' . $q . '%';
-                for ($i = 0; $i < 5; $i++) { $params[] = $like; }
+                for ($i = 0; $i < 6; $i++) { $params[] = $like; }
             }
             $whereClause = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
 
@@ -195,7 +212,9 @@ try {
                 SELECT COUNT(*) AS total_orders,
                        COALESCE(AVG(f.rating), 0) AS avg_rating,
                        COALESCE(SUM(o.tip_amount + COALESCE(f.tip_amount, 0)), 0) AS total_tips,
-                       COALESCE(SUM((SELECT COALESCE(SUM(quantity), 0) FROM order_items WHERE order_id = o.id)), 0) AS total_cups
+                       COALESCE(SUM((SELECT COALESCE(SUM(quantity), 0) FROM order_items WHERE order_id = o.id)), 0) AS total_cups,
+                       SUM(CASE WHEN o.status = 'selesai' THEN 1 ELSE 0 END) AS done_orders,
+                       SUM(CASE WHEN o.status = 'dibatalkan' THEN 1 ELSE 0 END) AS cancelled_orders
                 FROM orders o
                 LEFT JOIN feedbacks f ON o.id = f.order_id
                 $whereClause
@@ -215,7 +234,7 @@ try {
                 LIMIT ?
             ";
             $stmt = $pdo->prepare($sql);
-            $stmt->execute(array_merge($params, [$limit]));
+            $stmt->execute(array_merge($params, [$export === 'excel' ? 2000 : $limit]));
             $orders = $stmt->fetchAll();
 
             $orderIds = array_column($orders, 'id');
@@ -233,6 +252,77 @@ try {
             }
             unset($ord);
 
+            // EKSPOR EXCEL (.xls via HTML table) — pola sama seperti api/purchases.php
+            if ($export === 'excel') {
+                $safeMonth = $month !== '' ? preg_replace('/[^0-9\-]/', '', $month) : date('Ym');
+                $filename = 'Rekap_Riwayat_Pesanan_Kopor_' . ($month !== '' ? str_replace('-', '', $month) : date('Ymd_His')) . '.xls';
+                header('Content-Type: application/vnd.ms-excel; charset=UTF-8');
+                header('Content-Disposition: attachment; filename="' . $filename . '"');
+                header('Cache-Control: max-age=0');
+
+                $statusLabel = ($status === 'all' ? 'Semua Status' : ($status === 'aktif' ? 'Pesanan Aktif' : ucfirst($status)));
+                $periodeLabel = $monthLabel !== '' ? ('Bulan ' . $monthLabel)
+                    : (($from && $to) ? "Periode $from s/d $to" : ($from ? "Mulai $from" : ($to ? "Sampai $to" : 'Semua Periode')));
+
+                $totalCups = (int)round((float)($summary['total_cups'] ?? 0));
+                $totalTips = (int)($summary['total_tips'] ?? 0);
+
+                echo '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">';
+                echo '<head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">';
+                echo '<!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet><x:Name>Rekap Pesanan</x:Name><x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions></x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]-->';
+                echo '<style>body{font-family:Calibri,Arial,sans-serif;}table{border-collapse:collapse;width:100%;}th{background-color:#a6562f;color:#fff;font-weight:bold;padding:10px;border:1px solid #7c3f22;text-align:center;}td{padding:8px 10px;border:1px solid #dcdcdc;}.text-center{text-align:center;}.text-right{text-align:right;}.bold{font-weight:bold;}.total-row{background-color:#fbeee6;font-weight:bold;}.title{font-size:16pt;font-weight:bold;color:#462316;}.subtitle{font-size:10pt;color:#666;margin-bottom:15px;}</style>';
+                echo '</head><body>';
+                echo '<div class="title">REKAP RIWAYAT PESANAN KOPOR</div>';
+                echo '<div class="subtitle">Kopi Kantor • ' . htmlspecialchars($periodeLabel) . ' • Status: ' . htmlspecialchars($statusLabel)
+                    . ' • Dicetak: ' . date('d/m/Y H:i:s') . '</div>';
+                echo '<div class="subtitle">Total Pesanan: ' . (int)($summary['total_orders'] ?? 0)
+                    . ' • Selesai: ' . (int)($summary['done_orders'] ?? 0)
+                    . ' • Dibatalkan: ' . (int)($summary['cancelled_orders'] ?? 0)
+                    . ' • Total Cup: ' . $totalCups
+                    . ' • Rata-rata Rating: ' . round((float)($summary['avg_rating'] ?? 0), 1)
+                    . ' • Total Tip: Rp ' . number_format($totalTips, 0, ',', '.') . '</div><br>';
+                echo '<table><thead><tr>';
+                echo '<th>No</th><th>Kode Pesanan</th><th>Waktu Pesan</th><th>Waktu Selesai/Batal</th><th>Status</th>';
+                echo '<th>Customer</th><th>Ruangan</th><th>Meja</th><th>Item & Qty</th><th>Total Cup</th>';
+                echo '<th>Rating</th><th>Tip (Rp)</th><th>Alasan Batal</th><th>Dibatalkan Oleh</th>';
+                echo '</tr></thead><tbody>';
+                if (empty($orders)) {
+                    echo '<tr><td colspan="14" class="text-center" style="padding:20px;color:#888;">Tidak ada data pada filter ini.</td></tr>';
+                } else {
+                    $no = 1;
+                    foreach ($orders as $o) {
+                        $itemTxt = [];
+                        foreach (($o['items'] ?? []) as $it) {
+                            $itemTxt[] = $it['product_name'] . ' x' . (int)($it['quantity'] ?? 1)
+                                . ' (' . $it['temperature'] . '/' . str_replace('_', ' ', (string)$it['sweetness']) . ')';
+                        }
+                        $tip = (int)($o['tip_amount'] ?? 0) + (int)($o['feedback_tip'] ?? 0);
+                        echo '<tr>';
+                        echo '<td class="text-center">' . $no . '</td>';
+                        echo '<td class="text-center bold">' . htmlspecialchars($o['order_code']) . '</td>';
+                        echo '<td class="text-center">' . htmlspecialchars($o['created_at']) . '</td>';
+                        echo '<td class="text-center">' . htmlspecialchars($o['completed_at'] ?? $o['updated_at']) . '</td>';
+                        echo '<td class="text-center bold">' . htmlspecialchars($o['status']) . '</td>';
+                        echo '<td>' . htmlspecialchars($o['customer_name']) . '</td>';
+                        echo '<td>' . htmlspecialchars($o['room']) . '</td>';
+                        echo '<td class="text-center">' . htmlspecialchars($o['table_no']) . '</td>';
+                        echo '<td>' . htmlspecialchars(implode('; ', $itemTxt)) . '</td>';
+                        echo '<td class="text-center">' . (int)($o['total_cups'] ?? 0) . '</td>';
+                        echo '<td class="text-center">' . htmlspecialchars((string)($o['feedback_rating'] ?? '-')) . '</td>';
+                        echo '<td class="text-right">' . number_format($tip, 0, ',', '.') . '</td>';
+                        echo '<td>' . htmlspecialchars($o['cancel_reason'] ?? '-') . '</td>';
+                        echo '<td class="text-center">' . htmlspecialchars($o['cancelled_by'] ?? '-') . '</td>';
+                        echo '</tr>';
+                        $no++;
+                    }
+                    echo '<tr class="total-row"><td colspan="9" class="text-center bold" style="padding:12px;">TOTAL (' . count($orders) . ' baris tampil)</td>';
+                    echo '<td class="text-center bold">' . $totalCups . '</td><td></td>';
+                    echo '<td class="text-right bold">Rp ' . number_format($totalTips, 0, ',', '.') . '</td><td colspan="2"></td></tr>';
+                }
+                echo '</tbody></table></body></html>';
+                exit;
+            }
+
             jsonResponse([
                 'success' => true,
                 'summary' => [
@@ -240,6 +330,8 @@ try {
                     'total_cups'   => (int)round((float)($summary['total_cups'] ?? 0)),
                     'avg_rating'   => round((float)($summary['avg_rating'] ?? 0), 1),
                     'total_tips'   => (int)($summary['total_tips'] ?? 0),
+                    'done_orders'      => (int)($summary['done_orders'] ?? 0),
+                    'cancelled_orders' => (int)($summary['cancelled_orders'] ?? 0),
                 ],
                 'orders' => $orders
             ]);
@@ -257,6 +349,7 @@ try {
         $action = $input['action'] ?? 'create';
 
         // Update status oleh Admin (diterima -> diproses -> diantar -> selesai)
+        // Mendukung pembatalan + alasan: status=dibatalkan wajib menyertakan cancel_reason.
         if ($action === 'update_status') {
             requireAdminApi();
             $orderId = (int)($input['order_id'] ?? 0);
@@ -267,18 +360,68 @@ try {
                 jsonResponse(['success' => false, 'message' => 'Data status tidak valid'], 400);
             }
 
-            $stmt = $pdo->prepare(
-                $newStatus === 'selesai'
-                    ? "UPDATE orders SET status = ?, updated_at = CURRENT_TIMESTAMP, completed_at = CURRENT_TIMESTAMP WHERE id = ?"
-                    : "UPDATE orders SET status = ?, updated_at = CURRENT_TIMESTAMP, completed_at = NULL WHERE id = ?"
-            );
-            $stmt->execute([$newStatus, $orderId]);
+            $cur = $pdo->prepare("SELECT id, status FROM orders WHERE id = ?");
+            $cur->execute([$orderId]);
+            $existing = $cur->fetch();
+            if (!$existing) {
+                jsonResponse(['success' => false, 'message' => 'Pesanan tidak ditemukan'], 404);
+            }
+            if (in_array($existing['status'], ['selesai', 'dibatalkan'], true)) {
+                jsonResponse(['success' => false, 'message' => 'Pesanan sudah ' . $existing['status'] . ', tidak bisa diubah lagi'], 400);
+            }
+
+            if ($newStatus === 'dibatalkan') {
+                $reason = trim((string)($input['cancel_reason'] ?? $input['reason'] ?? ''));
+                if ($reason === '') {
+                    jsonResponse(['success' => false, 'message' => 'Alasan pembatalan wajib diisi'], 400);
+                }
+                $stmt = $pdo->prepare("UPDATE orders SET status = 'dibatalkan', cancel_reason = ?, cancelled_by = 'admin',
+                    cancelled_at = CURRENT_TIMESTAMP, completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?");
+                $stmt->execute([mb_substr($reason, 0, 500), $orderId]);
+            } elseif ($newStatus === 'selesai') {
+                $stmt = $pdo->prepare("UPDATE orders SET status = ?, updated_at = CURRENT_TIMESTAMP, completed_at = CURRENT_TIMESTAMP WHERE id = ?");
+                $stmt->execute([$newStatus, $orderId]);
+            } else {
+                $stmt = $pdo->prepare("UPDATE orders SET status = ?, updated_at = CURRENT_TIMESTAMP, completed_at = NULL WHERE id = ?");
+                $stmt->execute([$newStatus, $orderId]);
+            }
 
             jsonResponse([
                 'success' => true,
-                'message' => 'Status pesanan berhasil diubah menjadi ' . $newStatus,
+                'message' => $newStatus === 'dibatalkan' ? 'Pesanan berhasil dibatalkan' : 'Status pesanan berhasil diubah menjadi ' . $newStatus,
                 'new_status' => $newStatus
             ]);
+        }
+
+        // Pembatalan oleh Customer (tanpa login admin, verifikasi via order_code).
+        // Hanya boleh saat status masih menunggu / diterima.
+        if ($action === 'cancel_order' || $action === 'cancel') {
+            $orderId = (int)($input['order_id'] ?? 0);
+            $orderCode = trim((string)($input['order_code'] ?? ''));
+            $reason = trim((string)($input['cancel_reason'] ?? $input['reason'] ?? ''));
+            if ($reason === '') {
+                jsonResponse(['success' => false, 'message' => 'Alasan pembatalan wajib diisi'], 400);
+            }
+            if (!$orderId && $orderCode === '') {
+                jsonResponse(['success' => false, 'message' => 'Pesanan tidak valid'], 400);
+            }
+            $stmt = $pdo->prepare($orderId > 0 ? "SELECT * FROM orders WHERE id = ?" : "SELECT * FROM orders WHERE order_code = ?");
+            $stmt->execute([$orderId > 0 ? $orderId : $orderCode]);
+            $order = $stmt->fetch();
+            if (!$order) {
+                jsonResponse(['success' => false, 'message' => 'Pesanan tidak ditemukan'], 404);
+            }
+            if (in_array($order['status'], ['selesai', 'dibatalkan'], true)) {
+                jsonResponse(['success' => false, 'message' => 'Pesanan sudah ' . $order['status'] . ', tidak bisa dibatalkan'], 400);
+            }
+            if (!in_array($order['status'], ['menunggu', 'diterima'], true)) {
+                jsonResponse(['success' => false, 'message' => 'Pesanan sudah diproses barista dan tidak bisa dibatalkan. Silakan hubungi barista.'], 400);
+            }
+            $upd = $pdo->prepare("UPDATE orders SET status = 'dibatalkan', cancel_reason = ?, cancelled_by = 'customer',
+                cancelled_at = CURRENT_TIMESTAMP, completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?");
+            $upd->execute([mb_substr($reason, 0, 500), $order['id']]);
+            jsonResponse(['success' => true, 'message' => 'Pesanan berhasil dibatalkan', 'new_status' => 'dibatalkan',
+                'cancel_reason' => $reason, 'cancelled_by' => 'customer']);
         }
 
         // Customer Membuat Pesanan Baru

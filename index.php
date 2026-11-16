@@ -611,9 +611,61 @@ $orderCode = $_GET['order_code'] ?? '';
                 </button>
             </div>
 
+            <!-- Pembatalan oleh customer (hanya saat menunggu/diterima) -->
+            <div id="trackCancelBtnContainer" class="hidden">
+                <button onclick="openCancelModal()" class="w-full py-2.5 bg-white hover:bg-rose-50 text-rose-700 font-bold rounded-xl text-xs transition border border-rose-200 flex items-center justify-center space-x-1.5">
+                    <i data-lucide="x-circle" class="w-4 h-4"></i>
+                    <span>Batalkan Pesanan</span>
+                </button>
+            </div>
+            <div id="trackCancelledBox" class="hidden rounded-2xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-800"></div>
+
             <button onclick="closeTrackingModal()" class="w-full py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold rounded-xl text-xs transition">
                 Tutup Jendela Pelacakan
             </button>
+        </div>
+    </div>
+
+    <!-- MODAL: Batalkan Pesanan + Alasan -->
+    <div id="modalCancel" class="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex hidden items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl space-y-4">
+            <div class="flex items-center space-x-2">
+                <div class="w-9 h-9 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                    <i data-lucide="x-circle" class="w-5 h-5"></i>
+                </div>
+                <div>
+                    <h3 class="font-extrabold text-stone-900 text-base">Batalkan Pesanan?</h3>
+                    <p class="text-xs text-stone-500">Tulis alasan pembatalan agar barista tahu.</p>
+                </div>
+            </div>
+            <div>
+                <label class="block text-xs font-bold text-stone-700 mb-1">Alasan pembatalan (wajib)</label>
+                <textarea id="cancelReasonInput" rows="3" placeholder="Contoh: salah pilih menu, salah meja, berubah pikiran..." class="w-full p-3 rounded-xl border border-stone-200 text-xs focus:ring-2 focus:ring-rose-400 focus:outline-none"></textarea>
+            </div>
+            <div class="flex gap-2">
+                <button onclick="closeCancelModal()" class="flex-1 py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold rounded-xl text-xs transition">Kembali</button>
+                <button onclick="submitCancelOrder()" class="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs transition">Ya, Batalkan</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: Pemberitahuan Pembatalan (wajib dikonfirmasi pelanggan) -->
+    <div id="modalCancelNotice" class="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex hidden items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl space-y-4">
+            <div class="flex items-center space-x-2">
+                <div class="w-9 h-9 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                    <i data-lucide="x-circle" class="w-5 h-5"></i>
+                </div>
+                <div>
+                    <h3 class="font-extrabold text-stone-900 text-base" id="cancelNoticeTitle">Pesanan Dibatalkan</h3>
+                    <p class="text-xs text-stone-500 font-mono" id="cancelNoticeCode">KPR-...</p>
+                </div>
+            </div>
+            <div class="rounded-2xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-800 space-y-1">
+                <p><strong>Alasan:</strong> <span id="cancelNoticeReason">-</span></p>
+                <p class="opacity-70">Dibatalkan oleh: <span id="cancelNoticeBy">-</span></p>
+            </div>
+            <button onclick="acknowledgeCancelledOrder()" class="w-full py-3 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-sm transition">Saya Mengerti, Tutup</button>
         </div>
     </div>
 
@@ -723,6 +775,7 @@ $orderCode = $_GET['order_code'] ?? '';
         let currentRating = 5;
         let currentTip = 0;
         let trackingInterval = null;
+        let cancelNoticeShownFor = null;
         let trackTip = 0;
         let trackTipSubmitting = false;
         let trackTipTotal = 0;
@@ -1683,7 +1736,8 @@ $orderCode = $_GET['order_code'] ?? '';
                     'diterima': { text: ctxVal('status_diterima_title'), desc: ctxVal('status_diterima_desc') },
                     'diproses': { text: ctxVal('status_diproses_title'), desc: ctxVal('status_diproses_desc') },
                     'diantar':  { text: ctxVal('status_diantar_title'), desc: interpolateText(ctxVal('status_diantar_desc')) },
-                    'selesai':  { text: ctxVal('status_selesai_title'), desc: ctxVal('status_selesai_desc') }
+                    'selesai':  { text: ctxVal('status_selesai_title'), desc: ctxVal('status_selesai_desc') },
+                    'dibatalkan': { text: 'Pesanan Dibatalkan', desc: '' }
                 };
                 const sInfo = statusMap[o.status] || { text: o.status, desc: '' };
                 document.getElementById('floatStatusText').innerText = sInfo.text;
@@ -1740,9 +1794,95 @@ $orderCode = $_GET['order_code'] ?? '';
                     feedbackBtn.classList.add('hidden');
                 }
 
+                // Tombol batal: hanya saat masih menunggu / diterima
+                const cancelWrap = document.getElementById('trackCancelBtnContainer');
+                const cancelledBox = document.getElementById('trackCancelledBox');
+                if (o.status === 'menunggu' || o.status === 'diterima') {
+                    if (cancelWrap) cancelWrap.classList.remove('hidden');
+                    if (cancelledBox) cancelledBox.classList.add('hidden');
+                } else if (o.status === 'dibatalkan') {
+                    if (cancelWrap) cancelWrap.classList.add('hidden');
+                    const byAdmin = (o.cancelled_by || '') === 'admin';
+                    if (cancelledBox) {
+                        cancelledBox.classList.remove('hidden');
+                        cancelledBox.innerHTML = '<strong>' + (byAdmin ? 'Barista membatalkan pesanan Anda.' : 'Pesanan Anda telah dibatalkan.') + '</strong><br>Alasan: ' + escapeHtml(o.cancel_reason || '-') + '<br><span style="opacity:.7">Oleh: ' + escapeHtml(o.cancelled_by || '-') + '</span><br><button onclick="acknowledgeCancelledOrder()" class="mt-2 w-full py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs transition">Saya Mengerti, Tutup</button>';
+                    }
+                    if (trackingInterval) clearInterval(trackingInterval);
+                    if (cancelNoticeShownFor !== o.id) {
+                        cancelNoticeShownFor = o.id;
+                        showCancelNotice(o);
+                    }
+                } else {
+                    if (cancelWrap) cancelWrap.classList.add('hidden');
+                    if (cancelledBox) cancelledBox.classList.add('hidden');
+                }
+
             } catch (err) {
                 console.error("Gagal polling status:", err);
             }
+        }
+
+        function openCancelModal() {
+            document.getElementById('cancelReasonInput').value = '';
+            const m = document.getElementById('modalCancel');
+            m.classList.remove('hidden');
+            m.classList.add('flex');
+            if (window.lucide) lucide.createIcons();
+        }
+        function closeCancelModal() {
+            const m = document.getElementById('modalCancel');
+            m.classList.add('hidden');
+            m.classList.remove('flex');
+        }
+        function showCancelNotice(o) {
+            const byAdmin = (o.cancelled_by || '') === 'admin';
+            document.getElementById('cancelNoticeTitle').innerText = byAdmin ? 'Barista Membatalkan Pesanan Anda' : 'Pesanan Anda Dibatalkan';
+            document.getElementById('cancelNoticeCode').innerText = o.order_code || '';
+            document.getElementById('cancelNoticeReason').innerText = o.cancel_reason || '-';
+            document.getElementById('cancelNoticeBy').innerText = byAdmin ? 'Barista' : (o.cancelled_by || '-');
+            const m = document.getElementById('modalCancelNotice');
+            if (m) m.classList.remove('hidden');
+            if (window.lucide) lucide.createIcons();
+        }
+        function acknowledgeCancelledOrder() {
+            const m = document.getElementById('modalCancelNotice');
+            if (m) m.classList.add('hidden');
+            closeCancelModal();
+            closeTrackingModal();
+            if (trackingInterval) clearInterval(trackingInterval);
+            localStorage.removeItem('kopor_active_order_code');
+            localStorage.removeItem('kopor_active_order_id');
+            activeOrderCode = '';
+            activeOrderId = 0;
+            cancelNoticeShownFor = null;
+            document.getElementById('floatingTracker').classList.add('hidden');
+            document.getElementById('btnActiveTracking').classList.add('hidden');
+            showToast('Pesanan dibatalkan. Silakan buat pesanan baru bila perlu.');
+        }
+        async function submitCancelOrder() {
+            const reason = (document.getElementById('cancelReasonInput').value || '').trim();
+            if (!reason) { showToast('Alasan pembatalan wajib diisi'); return; }
+            if (!activeOrderCode) { showToast('Kode pesanan tidak ditemukan'); return; }
+            try {
+                const res = await fetch('api/orders.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'cancel_order', order_code: activeOrderCode, cancel_reason: reason })
+                });
+                const data = await res.json();
+                if (data.success) {
+                    showToast(data.message);
+                    closeCancelModal();
+                    fetchOrderStatus(activeOrderCode);
+                } else {
+                    showToast(data.message || 'Gagal membatalkan pesanan');
+                }
+            } catch (e) {
+                showToast('Terjadi kesalahan jaringan');
+            }
+        }
+        function escapeHtml(s) {
+            return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
         }
 
         function updateStepperUI(status) {
@@ -1758,6 +1898,7 @@ $orderCode = $_GET['order_code'] ?? '';
             [dot1, dot2, dot3, dot4].forEach(d => {
                 d.className = "w-8 h-8 rounded-full flex items-center justify-center bg-stone-200 text-stone-500 text-xs font-bold ring-4 ring-white shadow";
             });
+            bar.style.background = '';
 
             if (status === 'menunggu') {
                 bar.style.width = '5%';
@@ -1795,6 +1936,12 @@ $orderCode = $_GET['order_code'] ?? '';
                 title.innerText = ctxVal('status_selesai_title');
                 subtitle.innerText = ctxVal('status_selesai_desc');
                 heroCard.className = "rounded-2xl p-5 text-center bg-gradient-to-br from-emerald-50 to-teal-100/60 border border-emerald-300";
+            } else if (status === 'dibatalkan') {
+                bar.style.width = '100%';
+                bar.style.background = '#e11d48';
+                title.innerText = 'Pesanan Dibatalkan';
+                subtitle.innerText = 'Pesanan ini telah dibatalkan. Lihat alasan pada kotak di bawah.';
+                heroCard.className = "rounded-2xl p-5 text-center bg-gradient-to-br from-rose-50 to-red-100/60 border border-rose-300";
             }
 
             lucide.createIcons();

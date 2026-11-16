@@ -439,14 +439,20 @@ $loggedInUser = currentAdminUsername();
                 <div>
                     <h2 class="text-base sm:text-lg font-extrabold text-stone-900 flex items-center space-x-2">
                         <i data-lucide="history" class="w-5 h-5 text-brand-700"></i>
-                        <span>Riwayat Pesanan Selesai</span>
+                        <span>Riwayat & Rekap Pesanan</span>
                     </h2>
-                    <p class="text-xs text-stone-500">Semua pesanan yang sudah selesai, bisa difilter berdasarkan tanggal, status, dan nama/kode pesanan.</p>
+                    <p class="text-xs text-stone-500">Filter harian atau rekap per bulan, lalu cetak / unduh Excel & PDF.</p>
                 </div>
-                <button onclick="setHistoryRange(0)" class="w-full sm:w-auto px-4 py-2.5 bg-brand-700 hover:bg-brand-800 text-white font-bold rounded-xl text-xs sm:text-sm transition shadow-md shadow-brand-700/20 flex items-center justify-center space-x-2">
-                    <i data-lucide="calendar-check" class="w-4 h-4"></i>
-                    <span>Riwayat Hari Ini</span>
-                </button>
+                <div class="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+                    <button onclick="exportHistoryExcel()" class="flex-1 sm:flex-none px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl text-xs sm:text-sm transition shadow-md shadow-emerald-700/20 flex items-center justify-center space-x-2" title="Unduh rekap sesuai filter (.xls)">
+                        <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+                        <span>Excel</span>
+                    </button>
+                    <button onclick="printHistory()" class="flex-1 sm:flex-none px-4 py-2.5 bg-stone-800 hover:bg-stone-700 text-white font-bold rounded-xl text-xs sm:text-sm transition flex items-center justify-center space-x-2" title="Cetak / simpan PDF sesuai filter">
+                        <i data-lucide="printer" class="w-4 h-4"></i>
+                        <span>PDF / Cetak</span>
+                    </button>
+                </div>
             </div>
 
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-4">
@@ -469,7 +475,11 @@ $loggedInUser = currentAdminUsername();
             </div>
 
             <div class="bg-white p-3.5 sm:p-4 rounded-2xl border border-stone-200/80 shadow-xs space-y-3">
-                <form onsubmit="filterHistory(event)" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2.5 text-xs">
+                <form onsubmit="filterHistory(event)" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-2.5 text-xs">
+                    <div>
+                        <label class="block font-bold text-stone-700 mb-1">Rekap Bulan</label>
+                        <input type="month" id="historyFilterMonth" class="w-full p-2 rounded-xl border border-stone-200 text-xs" onchange="setHistoryMonth()">
+                    </div>
                     <div>
                         <label class="block font-bold text-stone-700 mb-1">Dari Tanggal Selesai</label>
                         <input type="date" id="historyFilterFrom" class="w-full p-2 rounded-xl border border-stone-200 text-xs">
@@ -534,6 +544,7 @@ $loggedInUser = currentAdminUsername();
                                 <th class="p-3">Item (Qty)</th>
                                 <th class="p-3 text-center">Rating</th>
                                 <th class="p-3 text-right">Tip</th>
+                                <th class="p-3">Alasan Batal</th>
                             </tr>
                         </thead>
                         <tbody id="historyTableBody" class="divide-y divide-stone-100"></tbody>
@@ -2266,12 +2277,19 @@ $loggedInUser = currentAdminUsername();
             }).join('');
 
             let actionBtn = '';
+            const cancelBtn = `
+                <button onclick="cancelOrderAdmin(${o.id})" class="w-full py-2 bg-white hover:bg-rose-50 text-rose-700 font-bold rounded-xl text-xs transition border border-rose-200 flex items-center justify-center space-x-1.5">
+                    <i data-lucide="x-circle" class="w-3.5 h-3.5"></i>
+                    <span>Batalkan Pesanan</span>
+                </button>
+            `;
             if (o.status === 'menunggu') {
                 actionBtn = `
                     <button onclick="updateOrderStatus(${o.id}, 'diterima')" class="w-full py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl text-xs transition shadow-xs flex items-center justify-center space-x-1.5">
                         <i data-lucide="bell-ring" class="w-3.5 h-3.5"></i>
                         <span>Konfirmasi Pesanan Diterima</span>
                     </button>
+                    ${cancelBtn}
                 `;
             } else if (o.status === 'diterima') {
                 actionBtn = `
@@ -2279,6 +2297,7 @@ $loggedInUser = currentAdminUsername();
                         <i data-lucide="flame" class="w-3.5 h-3.5"></i>
                         <span>Mulai Racik Kopi</span>
                     </button>
+                    ${cancelBtn}
                 `;
             } else if (o.status === 'diproses') {
                 actionBtn = `
@@ -2286,6 +2305,7 @@ $loggedInUser = currentAdminUsername();
                         <i data-lucide="truck" class="w-3.5 h-3.5"></i>
                         <span>Kopi Siap & Antar ke Meja</span>
                     </button>
+                    ${cancelBtn}
                 `;
             } else if (o.status === 'diantar') {
                 actionBtn = `
@@ -2293,6 +2313,7 @@ $loggedInUser = currentAdminUsername();
                         <i data-lucide="check-check" class="w-3.5 h-3.5"></i>
                         <span>Tandai Sampai di Meja</span>
                     </button>
+                    ${cancelBtn}
                 `;
             } else if (o.status === 'selesai') {
                 actionBtn = `
@@ -2336,7 +2357,7 @@ $loggedInUser = currentAdminUsername();
             `;
         }
 
-        async function updateOrderStatus(orderId, nextStatus) {
+        async function updateOrderStatus(orderId, nextStatus, cancelReason = '') {
             try {
                 const res = await fetch('api/orders.php', {
                     method: 'POST',
@@ -2344,17 +2365,28 @@ $loggedInUser = currentAdminUsername();
                     body: JSON.stringify({
                         action: 'update_status',
                         order_id: orderId,
-                        status: nextStatus
+                        status: nextStatus,
+                        cancel_reason: cancelReason
                     })
                 });
                 const result = await res.json();
                 if (result.success) {
                     showToast(result.message);
                     await pollOrders();
+                } else {
+                    showToast(result.message || 'Gagal update status');
                 }
             } catch (e) {
                 showToast("Gagal update status");
             }
+        }
+
+        async function cancelOrderAdmin(orderId) {
+            const reason = prompt('Alasan pembatalan pesanan (wajib diisi):', '');
+            if (reason === null) return;
+            if (!reason.trim()) { showToast('Alasan pembatalan wajib diisi'); return; }
+            if (!confirm('Batalkan pesanan ini?')) return;
+            await updateOrderStatus(orderId, 'dibatalkan', reason.trim());
         }
 
         // 4b. RIWAYAT PESANAN SELESAI (FILTER)
@@ -2362,15 +2394,33 @@ $loggedInUser = currentAdminUsername();
 
         function buildHistoryQuery() {
             const p = new URLSearchParams();
+            const monthEl = document.getElementById('historyFilterMonth');
+            const month = (monthEl && monthEl.value) || '';
             const from = document.getElementById('historyFilterFrom').value || '';
             const to = document.getElementById('historyFilterTo').value || '';
             const status = document.getElementById('historyFilterStatus').value || 'selesai';
             const q = (document.getElementById('historyFilterSearch').value || '').trim();
-            if (from) p.append('from', from);
-            if (to) p.append('to', to);
+            if (month) { p.append('month', month); }
+            else { if (from) p.append('from', from); if (to) p.append('to', to); }
             if (status) p.append('status', status);
             if (q) p.append('q', q);
             return p.toString();
+        }
+
+        function historyPeriodLabel() {
+            const monthEl = document.getElementById('historyFilterMonth');
+            const month = (monthEl && monthEl.value) || '';
+            if (month) {
+                const [y, m] = month.split('-');
+                const names = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+                return 'Bulan ' + (names[Number(m) - 1] || m) + ' ' + y;
+            }
+            const from = document.getElementById('historyFilterFrom').value || '';
+            const to = document.getElementById('historyFilterTo').value || '';
+            if (from && to) return 'Periode ' + from + ' s/d ' + to;
+            if (from) return 'Mulai ' + from;
+            if (to) return 'Sampai ' + to;
+            return 'Semua Periode';
         }
 
         async function loadHistory() {
@@ -2448,6 +2498,7 @@ $loggedInUser = currentAdminUsername();
                             <td class="p-3 min-w-[150px] space-y-0.5">${historyItemsHtml(o)}</td>
                             <td class="p-3 text-center">${historyStars(o.feedback_rating)}</td>
                             <td class="p-3 text-right font-bold ${tip > 0 ? 'text-rose-600' : 'text-stone-400'}">${tip > 0 ? 'Rp ' + tip.toLocaleString('id-ID') : '-'}</td>
+                            <td class="p-3 min-w-[140px]">${cancelled ? `<div class="text-[11px] text-rose-700 bg-rose-50 border border-rose-100 rounded-lg px-2 py-1"><span class="font-bold">Alasan:</span> ${escapeHtml(o.cancel_reason || '-')}<div class="text-[10px] text-rose-400">Oleh: ${escapeHtml(o.cancelled_by || '-')}</div></div>` : '<span class="text-stone-300">-</span>'}</td>
                         </tr>
                     `;
                 }).join('');
@@ -2477,6 +2528,7 @@ $loggedInUser = currentAdminUsername();
                             <div class="bg-stone-50 border border-stone-100 rounded-xl p-2.5 space-y-1">
                                 ${historyItemsHtml(o, true)}
                             </div>
+                            ${cancelled ? `<div class="text-[11px] text-rose-700 bg-rose-50 border border-rose-100 rounded-xl px-2.5 py-2"><span class="font-extrabold">Dibatalkan (${escapeHtml(o.cancelled_by || '-')})</span><br>Alasan: ${escapeHtml(o.cancel_reason || '-')}</div>` : ''}
                             <div class="flex items-center justify-between text-[11px]">
                                 <div class="flex items-center space-x-2">
                                     ${historyStars(o.feedback_rating)}
@@ -2498,10 +2550,20 @@ $loggedInUser = currentAdminUsername();
         }
 
         function resetHistoryFilter() {
+            document.getElementById('historyFilterMonth').value = '';
             document.getElementById('historyFilterFrom').value = '';
             document.getElementById('historyFilterTo').value = '';
             document.getElementById('historyFilterStatus').value = 'selesai';
             document.getElementById('historyFilterSearch').value = '';
+            loadHistory();
+        }
+
+        function setHistoryMonth() {
+            const monthEl = document.getElementById('historyFilterMonth');
+            if (monthEl && monthEl.value) {
+                document.getElementById('historyFilterFrom').value = '';
+                document.getElementById('historyFilterTo').value = '';
+            }
             loadHistory();
         }
 
@@ -2511,6 +2573,8 @@ $loggedInUser = currentAdminUsername();
             const fromEl = document.getElementById('historyFilterFrom');
             const toEl = document.getElementById('historyFilterTo');
             document.getElementById('historyFilterStatus').value = 'selesai';
+            const monthEl = document.getElementById('historyFilterMonth');
+            if (monthEl) monthEl.value = '';
 
             if (Number(days) < 0) {
                 fromEl.value = '';
@@ -2523,6 +2587,52 @@ $loggedInUser = currentAdminUsername();
                 toEl.value = fmt(to);
             }
             loadHistory();
+        }
+
+        function exportHistoryExcel() {
+            const qs = buildHistoryQuery();
+            window.open('api/orders.php?view=history&export=excel' + (qs ? '&' + qs : ''), '_blank');
+            showToast('Mengunduh rekap Excel (.xls)...');
+        }
+
+        function printHistory() {
+            if (!historyData.length) { showToast('Tidak ada data untuk dicetak'); return; }
+            const statusSel = document.getElementById('historyFilterStatus');
+            const statusTxt = statusSel ? statusSel.options[statusSel.selectedIndex].text : '';
+            const periode = historyPeriodLabel();
+            const totalCups = historyData.reduce((a, o) => a + Number(o.total_cups || 0), 0);
+            const totalTips = historyData.reduce((a, o) => a + Number(o.tip_amount || 0) + Number(o.feedback_tip || 0), 0);
+            const rows = historyData.map((o, idx) => {
+                const items = (o.items || []).map(it => `${escapeHtml(it.product_name)} x${Number(it.quantity || 1)}`).join('; ');
+                const tip = Number(o.tip_amount || 0) + Number(o.feedback_tip || 0);
+                const cancel = o.status === 'dibatalkan'
+                    ? `${escapeHtml(o.cancel_reason || '-')}<br><small>Oleh: ${escapeHtml(o.cancelled_by || '-')}</small>` : '-';
+                return `<tr>
+                    <td style="border:1px solid #999;padding:6px;text-align:center;">${idx + 1}</td>
+                    <td style="border:1px solid #999;padding:6px;"><small>${escapeHtml(o.order_code || '')}</small><br>${formatOrderDateTime(o.created_at)}</td>
+                    <td style="border:1px solid #999;padding:6px;">${o.completed_at ? formatOrderDateTime(o.completed_at) : '-'}</td>
+                    <td style="border:1px solid #999;padding:6px;text-align:center;font-weight:bold;">${escapeHtml(o.status)}</td>
+                    <td style="border:1px solid #999;padding:6px;">${escapeHtml(o.customer_name || '')}<br><small>${escapeHtml(o.room || '')} • ${escapeHtml(o.table_no || '')}</small></td>
+                    <td style="border:1px solid #999;padding:6px;">${items || '-'}</td>
+                    <td style="border:1px solid #999;padding:6px;text-align:center;">${Number(o.total_cups || 0)}</td>
+                    <td style="border:1px solid #999;padding:6px;text-align:center;">${o.feedback_rating || '-'}</td>
+                    <td style="border:1px solid #999;padding:6px;text-align:right;">${tip > 0 ? 'Rp ' + tip.toLocaleString('id-ID') : '-'}</td>
+                    <td style="border:1px solid #999;padding:6px;">${cancel}</td>
+                </tr>`;
+            }).join('');
+            const w = window.open('', '_blank');
+            if (!w) { showToast('Izinkan pop-up untuk mencetak'); return; }
+            w.document.write(`<html><head><title>Rekap Pesanan Kopor</title></head><body style="font-family:Arial,sans-serif;">
+                <h2 style="margin-bottom:0;">REKAP RIWAYAT PESANAN KOPOR</h2>
+                <p style="color:#555;">${periode} • Status: ${statusTxt} • Dicetak: ${new Date().toLocaleString('id-ID')} • ${historyData.length} pesanan • ${totalCups} cup • Tip Rp ${totalTips.toLocaleString('id-ID')}</p>
+                <table style="border-collapse:collapse;width:100%;font-size:11px;">
+                <tr><th style="border:1px solid #999;padding:6px;">No</th><th style="border:1px solid #999;padding:6px;">Kode / Pesan</th><th style="border:1px solid #999;padding:6px;">Selesai/Batal</th><th style="border:1px solid #999;padding:6px;">Status</th><th style="border:1px solid #999;padding:6px;">Customer</th><th style="border:1px solid #999;padding:6px;">Item</th><th style="border:1px solid #999;padding:6px;">Cup</th><th style="border:1px solid #999;padding:6px;">Rate</th><th style="border:1px solid #999;padding:6px;">Tip</th><th style="border:1px solid #999;padding:6px;">Alasan Batal</th></tr>
+                ${rows}
+                </table>
+                <p style="font-size:11px;color:#555;">Simpan sebagai PDF via dialog cetak (Ctrl+P → Save as PDF).</p>
+                <script>window.print();<\/script>
+            </body></html>`);
+            w.document.close();
         }
 
         // Format timestamp UTC dari SQLite menjadi tanggal/jam lokal perangkat.
