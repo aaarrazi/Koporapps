@@ -1659,6 +1659,7 @@ $orderCode = $_GET['order_code'] ?? '';
                 customer_name: customerName,
                 room: currentRoom,
                 table_no: currentTable,
+                prev_order_code: activeOrderCode || '',
                 items: [
                     {
                         product_id: selectedProduct.id,
@@ -1694,6 +1695,14 @@ $orderCode = $_GET['order_code'] ?? '';
                     localStorage.setItem('kopor_active_order_id', activeOrderId);
 
                     showToast("Pesanan berhasil dikirim ke Barista!");
+                    startOrderTracking(activeOrderCode);
+                } else if (result.active_exists && result.order_code) {
+                    closeConfirmModal();
+                    activeOrderCode = result.order_code;
+                    activeOrderId = result.order_id || 0;
+                    localStorage.setItem('kopor_active_order_code', activeOrderCode);
+                    if (activeOrderId) localStorage.setItem('kopor_active_order_id', activeOrderId);
+                    showToast(result.message || 'Selesaikan pesanan aktif dulu sebelum memesan lagi');
                     startOrderTracking(activeOrderCode);
                 } else {
                     showToast(result.message || "Gagal membuat pesanan");

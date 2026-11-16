@@ -450,6 +450,44 @@ try {
                 jsonResponse(['success' => false, 'message' => 'Pilih minimal satu menu kopi!'], 400);
             }
 
+            // Cegah double order: satu pelanggan tidak boleh punya >1 pesanan aktif.
+            // Aktif = menunggu / diterima / diproses / diantar.
+            $activeStatuses = ['menunggu', 'diterima', 'diproses', 'diantar'];
+            $existingActive = null;
+
+            // 1) Cek via kode pesanan aktif dari browser (paling akurat).
+            $prevCode = trim((string)($input['prev_order_code'] ?? ''));
+            if ($prevCode !== '') {
+                $chk = $pdo->prepare("SELECT id, order_code, status FROM orders WHERE order_code = ?");
+                $chk->execute([$prevCode]);
+                $row = $chk->fetch();
+                if ($row && in_array($row['status'], $activeStatuses, true)) {
+                    $existingActive = $row;
+                }
+            }
+
+            // 2) Fallback identitas: nama + ruangan + meja sama yang masih aktif
+            // (menangani ganti browser / localStorage terhapus).
+            if (!$existingActive) {
+                $chk2 = $pdo->prepare("SELECT id, order_code, status FROM orders
+                    WHERE customer_name COLLATE NOCASE = ? AND room = ? AND table_no = ?
+                      AND status IN ('menunggu','diterima','diproses','diantar')
+                    ORDER BY id DESC LIMIT 1");
+                $chk2->execute([$customerName, $room, $tableNo]);
+                $row2 = $chk2->fetch();
+                if ($row2) { $existingActive = $row2; }
+            }
+
+            if ($existingActive) {
+                jsonResponse([
+                    'success' => false,
+                    'active_exists' => true,
+                    'order_id' => (int)$existingActive['id'],
+                    'order_code' => $existingActive['order_code'],
+                    'message' => 'Anda masih memiliki pesanan aktif (' . $existingActive['order_code'] . '). Selesaikan atau batalkan dulu sebelum memesan lagi.'
+                ], 409);
+            }
+
             // Validasi apakah ada item yang berstatus habis
             foreach ($items as $it) {
                 if (!empty($it['product_id'])) {

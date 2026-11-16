@@ -90,55 +90,8 @@ function initDatabase(PDO $pdo): void {
         }
     } catch (Exception $e) {}
 
-    // Pastikan kolom bean ada di order_items (pilihan beans customer)
-    try {
-        $cols = $pdo->query("PRAGMA table_info(order_items)")->fetchAll();
-        $colNames = array_column($cols, 'name');
-        if (!in_array('bean', $colNames)) {
-            $pdo->exec("ALTER TABLE order_items ADD COLUMN bean TEXT NOT NULL DEFAULT ''");
-        }
-        // Jumlah cup per item pesanan (fitur kuantitas).
-        if (!in_array('quantity', $colNames)) {
-            $pdo->exec("ALTER TABLE order_items ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1");
-        }
-    } catch (Exception $e) {}
-
-    // Pastikan kolom tip_amount ada di orders (tip yang diberikan customer dari
-    // halaman "Pantau Pesanan", terpisah dari tip pada ulasan).
-    try {
-        $cols = $pdo->query("PRAGMA table_info(orders)")->fetchAll();
-        $colNames = array_column($cols, 'name');
-        if (!in_array('tip_amount', $colNames)) {
-            $pdo->exec("ALTER TABLE orders ADD COLUMN tip_amount INTEGER NOT NULL DEFAULT 0");
-        }
-        // Waktu terakhir pengingat "belum dikonfirmasi" dikirim ke barista.
-        // Mencegah notifikasi berulang dikirim terlalu sering (rate limit).
-        if (!in_array('reminder_sent_at', $colNames)) {
-            $pdo->exec("ALTER TABLE orders ADD COLUMN reminder_sent_at DATETIME");
-        }
-        // Waktu pesanan benar-benar selesai (dipakai untuk "Selesai Hari Ini"
-        // dan riwayat). Tidak memakai updated_at karena tip juga memperbaruinya.
-        if (!in_array('completed_at', $colNames)) {
-            $pdo->exec("ALTER TABLE orders ADD COLUMN completed_at DATETIME");
-        }
-        // Backfill data lama: pesanan selesai sebelum kolom ini ada.
-        $pdo->exec("UPDATE orders SET completed_at = updated_at
-                    WHERE status = 'selesai' AND completed_at IS NULL");
-        // Kolom pembatalan: alasan + siapa yang membatalkan + waktu batal.
-        // Dipakai fitur "Batalkan pesanan + alasan" (admin & customer).
-        if (!in_array('cancel_reason', $colNames)) {
-            $pdo->exec("ALTER TABLE orders ADD COLUMN cancel_reason TEXT NOT NULL DEFAULT ''");
-        }
-        if (!in_array('cancelled_by', $colNames)) {
-            $pdo->exec("ALTER TABLE orders ADD COLUMN cancelled_by TEXT NOT NULL DEFAULT ''");
-        }
-        if (!in_array('cancelled_at', $colNames)) {
-            $pdo->exec("ALTER TABLE orders ADD COLUMN cancelled_at DATETIME");
-        }
-        // Backfill: pesanan dibatalkan lama ikut terisi completed_at agar masuk rekap.
-        $pdo->exec("UPDATE orders SET completed_at = COALESCE(completed_at, updated_at)
-                    WHERE status = 'dibatalkan' AND completed_at IS NULL");
-    } catch (Exception $e) {}
+    // (Migrasi kolom orders & order_items dijalankan SETELAH pembuatan tabel
+    // di bawah, agar database fresh-install langsung benar sejak request pertama.)
 
     // 4b. Master Beans (Pilihan Biji Kopi) + relasi per-menu
     $pdo->exec("
@@ -210,17 +163,34 @@ function initDatabase(PDO $pdo): void {
             total_price INTEGER NOT NULL DEFAULT 0,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            tip_amount INTEGER NOT NULL DEFAULT 0,
+            reminder_sent_at DATETIME,
+            completed_at DATETIME,
             cancel_reason TEXT NOT NULL DEFAULT '',
             cancelled_by TEXT NOT NULL DEFAULT '',
             cancelled_at DATETIME
         );
     ");
 
-    // 3b. Pastikan kolom pembatalan ada untuk DB lama yang dibuat sebelum fitur batal.
-    // (Blok migrasi di atas berjalan SEBELUM tabel orders dibuat, sehingga untuk
-    // database fresh perlu dipastikan lagi di sini.)
+    // 3b. Migrasi kolom orders (untuk DB lama) — dijalankan SETELAH tabel
+    // dibuat agar fresh-install maupun database lama sama-sama benar.
     try {
         $orderCols = array_column($pdo->query("PRAGMA table_info(orders)")->fetchAll(), 'name');
+        // Tip dari halaman pantau (terpisah dari tip pada ulasan).
+        if (!in_array('tip_amount', $orderCols)) {
+            $pdo->exec("ALTER TABLE orders ADD COLUMN tip_amount INTEGER NOT NULL DEFAULT 0");
+        }
+        // Rate-limit pengingat "belum dikonfirmasi" ke barista.
+        if (!in_array('reminder_sent_at', $orderCols)) {
+            $pdo->exec("ALTER TABLE orders ADD COLUMN reminder_sent_at DATETIME");
+        }
+        // Waktu selesai asli (dipakai "Selesai Hari Ini" & riwayat).
+        if (!in_array('completed_at', $orderCols)) {
+            $pdo->exec("ALTER TABLE orders ADD COLUMN completed_at DATETIME");
+        }
+        $pdo->exec("UPDATE orders SET completed_at = updated_at
+                    WHERE status = 'selesai' AND completed_at IS NULL");
+        // Kolom pembatalan: alasan + siapa yang membatalkan + waktu batal.
         if (!in_array('cancel_reason', $orderCols)) {
             $pdo->exec("ALTER TABLE orders ADD COLUMN cancel_reason TEXT NOT NULL DEFAULT ''");
         }
@@ -246,9 +216,24 @@ function initDatabase(PDO $pdo): void {
             sweetness TEXT NOT NULL DEFAULT 'normal',
             espresso_shot TEXT NOT NULL DEFAULT 'one_shot',
             notes TEXT,
+            bean TEXT NOT NULL DEFAULT '',
+            quantity INTEGER NOT NULL DEFAULT 1,
             FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
         );
     ");
+
+    // 4b. Migrasi kolom order_items (untuk DB lama).
+    try {
+        $itemCols = array_column($pdo->query("PRAGMA table_info(order_items)")->fetchAll(), 'name');
+        // Pilihan beans customer.
+        if (!in_array('bean', $itemCols)) {
+            $pdo->exec("ALTER TABLE order_items ADD COLUMN bean TEXT NOT NULL DEFAULT ''");
+        }
+        // Jumlah cup per item pesanan (fitur kuantitas).
+        if (!in_array('quantity', $itemCols)) {
+            $pdo->exec("ALTER TABLE order_items ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1");
+        }
+    } catch (Exception $e) {}
 
     // 5. Feedbacks
     $pdo->exec("
