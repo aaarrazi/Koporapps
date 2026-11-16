@@ -1,0 +1,22 @@
+# Folder uploads: hanya boleh menyajikan file statis (gambar).
+# Cegah eksekusi skrip bila ada file berbahaya yang lolos.
+
+# Nonaktifkan eksekusi PHP (aman untuk mod_php maupun PHP-FPM)
+<IfModule mod_php.c>
+    php_flag engine off
+</IfModule>
+<IfModule mod_php7.c>
+    php_flag engine off
+</IfModule>
+<IfModule mod_php8.c>
+    php_flag engine off
+</IfModule>
+
+<IfModule mod_autoindex.c>
+    Options -Indexes
+</IfModule>
+
+# Tolak akses ke file skrip/executable
+<FilesMatch "\.(php|phtml|php[0-9]|phar|pl|py|cgi|asp|aspx|sh|bat|exe|htaccess)$">
+    Require all denied
+</FilesMatch>

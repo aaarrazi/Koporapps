@@ -1,0 +1,33 @@
+{
+  "name": "Kopor Barista Station - Kopi Kantor",
+  "short_name": "Kopor Barista",
+  "description": "Dashboard Barista & Manajemen Operasional Kopi Kantor BMI Corp",
+  "id": "https://coffee.bmicorp.co.id/admin.php",
+  "start_url": "https://coffee.bmicorp.co.id/admin.php",
+  "scope": "https://coffee.bmicorp.co.id/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#1c1917",
+  "theme_color": "#a6562f",
+  "categories": ["business", "food", "productivity"],
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
